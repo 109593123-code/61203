@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>飛揚小鳥 2D 遊戲</title>
+    <!-- 載入 Tailwind CSS for utility classes on the main page structure -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 遊戲專用的自定義 CSS */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0b1a2b; /* 深藍色背景 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        #game-container {
+            position: relative;
+            background: #2c3e50; /* 容器背景 */
+            border-radius: 20px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.4), 0 0 0 8px #1a2734;
+            padding: 10px;
+            max-width: 500px;
+            width: 100%;
+        }
+
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #7fe1ff, #3498db); /* 天空漸變背景 */
+            border-radius: 15px;
+            box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.3);
+            cursor: pointer;
+            touch-action: manipulation; /* 提高觸摸響應 */
+            width: 100%; /* 讓 canvas 填滿容器寬度 */
+            height: auto;
+            aspect-ratio: 1 / 1.5; /* 保持高度是寬度的 1.5 倍 */
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+            pointer-events: none; /* 讓點擊穿透到 canvas */
+        }
+
+        #score-display {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 4rem;
+            font-weight: 900;
+            z-index: 10;
+        }
+
+        .message-box {
+            background-color: rgba(0, 0, 0, 0.6);
+            padding: 20px 40px;
+            border-radius: 12px;
+            text-align: center;
+            pointer-events: auto; /* 啟用按鈕點擊 */
+            backdrop-filter: blur(5px);
+            border: 2px solid #fff;
+        }
+
+        .title-text {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            font-weight: 900;
+        }
+
+        .subtitle-text {
+            font-size: 1.2rem;
+            margin-bottom: 20px;
+        }
+
+        .btn {
+            background: linear-gradient(145deg, #f39c12, #e67e22);
+            color: white;
+            padding: 12px 30px;
+            font-size: 1.2rem;
+            font-weight: 700;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3), inset 0 0 5px rgba(255, 255, 255, 0.5);
+            pointer-events: auto;
+        }
+
+        .btn:hover {
+            background: linear-gradient(145deg, #e67e22, #f39c12);
+            transform: translateY(-2px);
+            box-shadow: 0 6px 10px rgba(0, 0, 0, 0.4);
+        }
+
+        .btn:active {
+            transform: translateY(0);
+            box-shadow: 0 3px 5px rgba(0, 0, 0, 0.3);
+        }
+
+        /* 隱藏預設的 UI 元素,等待 JS 控制它們的顯示 */
+        #start-screen, #gameover-screen {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="ui-overlay">
+        <!-- 分數顯示 (總是在頂部) -->
+        <div id="score-display">0</div>
+
+        <!-- 開始畫面 -->
+        <div id="start-screen" class="message-box">
+            <div class="title-text">飛揚小鳥</div>
+            <div class="subtitle-text">點擊、輕觸或按空格鍵開始遊戲！</div>
+            <button id="startButton" class="btn">開始遊戲</button>
+        </div>
+
+        <!-- 遊戲結束畫面 -->
+        <div id="gameover-screen" class="message-box">
+            <div class="title-text">遊戲結束!</div>
+            <div class="subtitle-text">你的得分: <span id="final-score">0</span></div>
+            <button id="restartButton" class="btn">重新開始</button>
+        </div>
+    </div>
+</div>
+
+<script type="text/javascript">
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startScreen = document.getElementById('start-screen');
+    const gameoverScreen = document.getElementById('gameover-screen');
+    const scoreDisplay = document.getElementById('score-display');
+    const finalScoreDisplay = document.getElementById('final-score');
+    const startButton = document.getElementById('startButton');
+    const restartButton = document.getElementById('restartButton');
+
+    // 遊戲狀態變數
+    let gameState = 'ready'; // 'ready', 'playing', 'gameover'
+    let score = 0;
+
+    // 遊戲設定和物件
+    const gameSettings = {
+        gravity: 0.4, 
+        jumpPower: -8,
+        pipeSpeed: 2.0, 
+        pipeWidth: 40, // 水管寬度 (較窄)
+        pipeGap: 190, // 水管垂直空隙 (困難模式)
+        pipeFrequency: 100, // 水管生成頻率 (較快)
+        groundHeight: 50,
+        skyColor: 'rgb(127, 225, 255)',
+        groundColor: 'rgb(46, 204, 113)',
+        pipeColor: 'rgb(39, 174, 96)',
+        birdColor: 'rgb(241, 196, 15)',
+        
+        // 新增道具設定 (金幣)
+        propRadius: 10,
+        propBonus: 2, // 每個道具增加 2 分 (已修改)
+        propSpawnChance: 0.3, // 30% 機會生成道具
+    };
+
+    let bird = {
+        x: 0,
+        y: 0,
+        radius: 12,
+        velocity: 0,
+    };
+
+    let pipes = [];
+    let clouds = []; 
+    let props = []; // 新增道具陣列
+    let frameCount = 0;
+    
+    // 雲朵設定
+    const cloudSettings = {
+        speed: 0.5,
+        spawnRate: 0.005
+    };
+
+
+    // --- 初始化和設定 ---
+
+    function resizeCanvas() {
+        const container = document.getElementById('game-container');
+        // 保持 canvas 寬高比 (1:1.5) 並填滿容器寬度
+        const containerWidth = container.clientWidth - 20; // 減去容器 padding
+        canvas.width = containerWidth > 500 ? 500 : containerWidth;
+        canvas.height = canvas.width * 1.5;
+
+        // 調整小鳥的初始位置
+        bird.x = canvas.width / 4;
+        bird.y = canvas.height / 2;
+
+        if (gameState === 'playing') {
+            // 如果正在遊戲中,需要重繪當前畫面
+            draw();
+        }
+    }
+
+    window.addEventListener('load', () => {
+        resizeCanvas();
+        displayUI('ready');
+        // 監聽視窗大小改變,確保響應式
+        window.addEventListener('resize', resizeCanvas);
+    });
+
+    // --- 繪圖功能 ---
+    
+    function spawnCloud(x) {
+        clouds.push({
+            x: x || canvas.width,
+            y: Math.random() * (canvas.height / 3) + 20, // 確保雲朵在天空上方
+            size: 40 + Math.random() * 60,
+            opacity: 0.8 + Math.random() * 0.2,
+        });
+    }
+
+    function drawClouds() {
+        clouds.forEach(cloud => {
+            ctx.save();
+            ctx.globalAlpha = cloud.opacity;
+            ctx.fillStyle = 'white';
+            
+            // 繪製簡單的雲朵形狀 (3 個重疊的圓圈)
+            const r = cloud.size / 3;
+            ctx.beginPath();
+            
+            // 左側凸起
+            ctx.arc(cloud.x, cloud.y, r, 0, Math.PI * 2);
+            // 中間凸起 (稍大)
+            ctx.arc(cloud.x + r * 1.5, cloud.y - r * 0.5, r * 1.5, 0, Math.PI * 2);
+            // 右側凸起
+            ctx.arc(cloud.x + r * 3, cloud.y, r, 0, Math.PI * 2);
+
+            ctx.fill();
+            ctx.globalAlpha = 1.0;
+            ctx.restore();
+        });
+    }
+
+    function drawBird() {
+        // 根據速度計算旋轉角度 (限制在正負 45 度內)
+        const angle = Math.min(Math.PI / 4, Math.max(-Math.PI / 4, bird.velocity * 0.05));
+
+        ctx.save(); // 儲存當前畫布狀態
+        ctx.translate(bird.x, bird.y); // 將原點移動到小鳥中心
+        ctx.rotate(angle); // 旋轉畫布
+
+        // 繪製身體 (中心點為 0, 0)
+        ctx.beginPath();
+        ctx.fillStyle = gameSettings.birdColor;
+        ctx.arc(0, 0, bird.radius, 0, Math.PI * 2); 
+        ctx.fill();
+        
+        // 繪製眼睛 (相對新原點 (0,0) 繪製)
+        ctx.fillStyle = 'black';
+        ctx.beginPath();
+        // 小鳥右前方
+        ctx.arc(bird.radius / 2, -bird.radius / 3, bird.radius / 5, 0, Math.PI * 2); 
+        ctx.fill();
+
+        // 繪製嘴巴 (相對新原點 (0,0) 繪製)
+        ctx.fillStyle = 'orange';
+        ctx.beginPath();
+        // 從身體右側開始
+        ctx.moveTo(bird.radius, 0); 
+        ctx.lineTo(bird.radius + 5, -5);
+        ctx.lineTo(bird.radius + 5, 5);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- 繪製翅膀 (Flapping Wings) ---
+        const wingFlap = Math.sin(frameCount * 0.5) * (bird.radius * 0.5);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.8)'; // 白色翅膀
+        ctx.strokeStyle = 'black';
+        ctx.lineWidth = 1;
+
+        // 翅膀形狀 (簡單的三角形或四邊形)
+        ctx.beginPath();
+        ctx.moveTo(0, 0); // 從鳥的中心附近開始
+        ctx.lineTo(-bird.radius * 1.5, wingFlap); // 往左後下方延伸
+        ctx.lineTo(-bird.radius * 0.5, wingFlap + bird.radius * 0.8); // 往下彎曲
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+
+        ctx.restore(); // 恢復畫布狀態
+    }
+
+    function drawPipes() {
+        pipes.forEach(p => {
+            const pipeLeft = p.x;
+            const pipeTopHeight = p.height;
+            const pipeBottomY = p.height + gameSettings.pipeGap;
+            const pipeBottomHeight = canvas.height - pipeBottomY - gameSettings.groundHeight;
+            const capHeight = 15;
+
+            // 1. 繪製帶有陰影的管身 (使用漸層增加立體感)
+            const gradient = ctx.createLinearGradient(pipeLeft, 0, pipeLeft + gameSettings.pipeWidth, 0);
+            gradient.addColorStop(0, 'rgb(39, 174, 96)'); // 亮邊
+            gradient.addColorStop(0.5, 'rgb(27, 128, 67)'); // 中心暗
+            gradient.addColorStop(1, 'rgb(39, 174, 96)'); // 亮邊
+            ctx.fillStyle = gradient;
+
+            // 頂部水管
+            ctx.fillRect(pipeLeft, 0, gameSettings.pipeWidth, pipeTopHeight);
+            // 底部水管
+            ctx.fillRect(pipeLeft, pipeBottomY, gameSettings.pipeWidth, pipeBottomHeight);
+            
+            // 2. 繪製水管帽 (更深的顏色和邊緣)
+            const capColor = 'rgb(34, 153, 84)';
+
+            // 頂部水管帽
+            ctx.fillStyle = capColor;
+            ctx.fillRect(pipeLeft - 5, pipeTopHeight - capHeight, gameSettings.pipeWidth + 10, capHeight);
+            
+            // 底部水管帽
+            ctx.fillRect(pipeLeft - 5, pipeBottomY, gameSettings.pipeWidth + 10, capHeight);
+            
+            // 3. 繪製內部陰影 (使管道看起來中空)
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.fillRect(pipeLeft, pipeTopHeight - 5, gameSettings.pipeWidth, 5); // 頂部管身陰影
+            ctx.fillRect(pipeLeft, pipeBottomY, gameSettings.pipeWidth, 5); // 底部管身亮部 (反射)
+        });
+    }
+
+    function drawProps() {
+        props.forEach(p => {
+            if (p.collected) return; // 不要繪製已收集的道具
+
+            // 繪製金幣 (黃色圓圈)
+            ctx.save();
+            ctx.fillStyle = 'rgb(255, 215, 0)'; // 金色
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+            ctx.shadowBlur = 5;
+            
+            // 圓形
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); 
+            ctx.fill();
+            
+            // 邊框和中間的 $ 符號
+            ctx.strokeStyle = 'rgb(218, 165, 32)'; // 深金色邊框
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.fillStyle = 'black';
+            ctx.font = 'bold 12px Inter';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('$', p.x, p.y + 1); // 畫一個 $ 符號
+            
+            ctx.restore();
+        });
+    }
+
+    function drawGround() {
+        ctx.fillStyle = gameSettings.groundColor;
+        const groundY = canvas.height - gameSettings.groundHeight;
+        ctx.fillRect(0, groundY, canvas.width, gameSettings.groundHeight);
+
+        // 繪製地面細節 (草地)
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+        ctx.fillRect(0, groundY, canvas.width, 5);
+    }
+
+    function draw() {
+        // 清除畫布
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // 重新繪製背景 (天空漸變)
+        const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, '#7fe1ff');
+        gradient.addColorStop(1, '#3498db');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // 繪製雲朵 (在水管和地面之前)
+        drawClouds(); 
+
+        drawPipes();
+        drawProps(); // 新增: 繪製道具 (在水管之後)
+        drawGround();
+        drawBird();
+    }
+
+    // --- 遊戲邏輯 ---
+
+    function jump() {
+        if (gameState === 'playing') {
+            bird.velocity = gameSettings.jumpPower;
+        }
+    }
+
+    function spawnPipe() {
+        // 隨機生成水管的開口高度 (頂部水管的高度)
+        const minHeight = 50;
+        // 確保水管不會伸到地底,且距離頂部邊界也有 50px 緩衝
+        const maxHeight = canvas.height - gameSettings.groundHeight - gameSettings.pipeGap - 50; 
+        const height = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
+        const pipeX = canvas.width;
+
+        pipes.push({
+            x: pipeX,
+            height: height,
+            passed: false
+        });
+
+        // 隨機生成道具 (新增)
+        if (Math.random() < gameSettings.propSpawnChance) {
+            // 道具的 Y 座標在空隙的中心
+            const propY = height + gameSettings.pipeGap / 2;
+            // 道具的 X 座標在水管中間
+            const propX = pipeX + gameSettings.pipeWidth / 2; 
+
+            props.push({
+                x: propX,
+                y: propY,
+                radius: gameSettings.propRadius,
+                collected: false
+            });
+        }
+    }
+
+    function update() {
+        if (gameState !== 'playing') return;
+
+        // 1. 更新小鳥位置
+        bird.velocity += gameSettings.gravity;
+        bird.y += bird.velocity;
+
+        // 2. 檢查小鳥是否撞到地面或天空
+        const groundY = canvas.height - gameSettings.groundHeight - bird.radius;
+        const ceilingY = bird.radius;
+
+        if (bird.y > groundY) {
+            bird.y = groundY;
+            gameOver();
+            return;
+        }
+        if (bird.y < ceilingY) {
+            bird.y = ceilingY;
+            bird.velocity = 0;
+        }
+
+        // 3. 更新水管和道具位置
+        pipes.forEach(p => {
+            p.x -= gameSettings.pipeSpeed;
+        });
+        props.forEach(p => {
+            p.x -= gameSettings.pipeSpeed;
+        });
+
+
+        // 4. 移除離開畫布的水管
+        pipes = pipes.filter(p => p.x + gameSettings.pipeWidth > 0);
+        
+        // 4.1 移除離開畫布或已收集的道具 (新增)
+        props = props.filter(p => p.x + p.radius > 0 && !p.collected);
+
+        // 5. 生成新的水管
+        if (frameCount % gameSettings.pipeFrequency === 0) {
+            spawnPipe();
+        }
+        
+        // 6. 更新雲朵位置和生成
+        clouds.forEach(c => {
+            c.x -= cloudSettings.speed;
+        });
+        clouds = clouds.filter(c => c.x + c.size * 3 > 0);
+
+        // 隨機生成新的雲朵
+        if (Math.random() < cloudSettings.spawnRate) { 
+            spawnCloud();
+        }
+
+        // 7. 檢查碰撞和計分
+        checkCollisionAndScore();
+        
+        // 8. 繪製畫面
+        draw();
+
+        frameCount++;
+        requestAnimationFrame(update);
+    }
+
+    function checkCollisionAndScore() {
+        const birdLeft = bird.x - bird.radius;
+        const birdRight = bird.x + bird.radius;
+        const birdTop = bird.y - bird.radius;
+        const birdBottom = bird.y + bird.radius;
+
+        // 1. 檢查水管碰撞和計分
+        for (let i = 0; i < pipes.length; i++) {
+            const p = pipes[i];
+
+            const pipeRight = p.x + gameSettings.pipeWidth;
+
+            // 計分邏輯: 小鳥中心點通過水管後緣
+            if (!p.passed && bird.x > pipeRight) {
+                p.passed = true;
+                score++; // 基礎分數 +1
+                scoreDisplay.textContent = score;
+            }
+
+            // 碰撞檢測 (只檢查小鳥是否在水管的 X 範圍內)
+            if (birdRight > p.x && birdLeft < pipeRight) {
+                
+                // 檢查是否撞到頂部水管或底部水管
+                const hitTopPipe = birdTop < p.height;
+                const hitBottomPipe = birdBottom > p.height + gameSettings.pipeGap;
+
+                if (hitTopPipe || hitBottomPipe) {
+                    // 為了視覺效果,讓鳥稍微停留在碰撞點
+                    if (hitTopPipe) bird.y = p.height + bird.radius;
+                    if (hitBottomPipe) bird.y = p.height + gameSettings.pipeGap - bird.radius;
+                    
+                    gameOver();
+                    return;
+                }
+            }
+        }
+        
+        // 2. 檢查道具碰撞和收集 (新增)
+        // 為了避免在遍歷時修改陣列，這裡使用 for 迴圈
+        for (let i = props.length - 1; i >= 0; i--) {
+            const p = props[i];
+            
+            // 圓形碰撞檢測
+            const dx = p.x - bird.x;
+            const dy = p.y - bird.y;
+            const distanceSquared = dx * dx + dy * dy;
+            const minDistance = bird.radius + p.radius;
+            
+            if (distanceSquared < minDistance * minDistance) {
+                // 收集到道具！
+                score += gameSettings.propBonus; // 這裡使用了新的 2 分獎勵
+                scoreDisplay.textContent = score;
+                // 從陣列中移除已收集的道具
+                props.splice(i, 1);
+            }
+        }
+    }
+
+    function resetGame() {
+        bird.y = canvas.height / 2;
+        bird.velocity = 0;
+        pipes = [];
+        clouds = []; // 重置雲朵
+        props = []; // 重置道具
+        score = 0;
+        frameCount = 0;
+        scoreDisplay.textContent = '0';
+        
+        // 確保初始時有雲朵，但**不立即生成水管**，讓玩家有緩衝時間
+        spawnCloud(canvas.width / 4);
+        spawnCloud(canvas.width / 2);
+        spawnCloud(canvas.width * 3 / 4);
+    }
+
+    function startGame() {
+        if (gameState === 'ready' || gameState === 'gameover') {
+            resetGame();
+            gameState = 'playing';
+            displayUI('playing');
+            update(); // 啟動遊戲循環
+        }
+    }
+
+    function gameOver() {
+        if (gameState !== 'gameover') {
+            gameState = 'gameover';
+            finalScoreDisplay.textContent = score;
+            displayUI('gameover');
+        }
+    }
+
+    function displayUI(state) {
+        startScreen.style.display = 'none';
+        gameoverScreen.style.display = 'none';
+        scoreDisplay.style.opacity = (state === 'playing' || state === 'gameover') ? '1' : '0';
+
+        if (state === 'ready') {
+            startScreen.style.display = 'flex';
+        } else if (state === 'gameover') {
+            gameoverScreen.style.display = 'flex';
+        }
+        
+        // 確保重新繪製畫面以顯示最終的鳥和水管狀態
+        draw();
+    }
+
+    // --- 事件監聽 ---
+
+    // 點擊/觸摸/空格鍵 讓小鳥跳躍
+    function handleJump(e) {
+        if (e.code === 'Space' || e.type === 'click' || e.type === 'touchstart') {
+            // 阻止空格鍵滾動頁面
+            if (e.code === 'Space') e.preventDefault(); 
+            
+            if (gameState === 'ready') {
+                startGame();
+            } else if (gameState === 'playing') {
+                jump();
+            }
+        }
+    }
+    
+    // 遊戲畫布點擊和觸摸事件
+    canvas.addEventListener('click', handleJump);
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault(); // 防止手機瀏覽器滾動
+        handleJump(e);
+    });
+
+    // 空格鍵事件
+    window.addEventListener('keydown', handleJump);
+
+    // 按鈕事件
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', startGame);
+
+</script>
+</body>
+</html>
